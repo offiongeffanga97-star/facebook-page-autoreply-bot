@@ -1,0 +1,24 @@
+# Render blueprint: free-tier web service for trying the admin dashboard.
+# DEMO_MODE does not need Meta or LLM keys. For a live Page, set DEMO_MODE=false
+# and fill the sync:false secrets in the Render dashboard, then add a persistent disk for DB_PATH.
+services:
+  - type: web
+    name: messenger-autoreply-bot
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: DEMO_MODE
+        value: "true"
+      - key: ADMIN_TOKEN
+        generateValue: true
+      - key: VERIFY_TOKEN
+        generateValue: true
+      - key: APP_SECRET
+        sync: false
+      - key: PAGE_ACCESS_TOKEN
+        sync: false
+      - key: LLM_API_KEY
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false

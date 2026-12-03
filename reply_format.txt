@@ -1,0 +1,10 @@
+# EXAMPLE PLACEHOLDER for your own conversation guide (YAML). Put your real steps here and they will
+# REPLACE the inline `reply_format.steps` in guidelines.yaml. While `steps` is empty, the inline steps are used.
+# Each step: id (unique), goal (what to achieve), example (optional wording), advance_when (optional), required (true/false).
+steps: []
+# steps:
+#   - id: welcome
+#     goal: "Ask how you can help."
+#     example: "Hi! What are you looking for today?"
+#     advance_when: "the customer says what they want"
+#     required: true

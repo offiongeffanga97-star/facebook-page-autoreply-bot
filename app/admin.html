@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101820">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Bot Admin">
+<link rel="manifest" href="/admin/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/admin/apple-touch-icon.png">
+<link rel="icon" href="/admin/apple-touch-icon.png" type="image/png">
+<title>Bot admin</title>
+<style>
+:root { --bg:#101820; --card:#1b2733; --teal:#2dd4bf; --ink:#06201c; --muted:#9fb3c8; --off:#f87171; --banner:#f59e0b; }
+* { box-sizing: border-box; }
+html, body { margin:0; background:var(--bg); color:#eee; font:16px/1.45 system-ui, -apple-system, sans-serif; }
+body { padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); }
+main { max-width:720px; margin:auto; padding:16px 16px 48px; }
+.banner { position:sticky; top:0; z-index:20; margin:-16px -16px 16px; background:var(--banner); color:#1a1200;
+  text-align:center; font-weight:700; letter-spacing:.06em; padding:10px 16px calc(10px + env(safe-area-inset-top)); }
+.banner[hidden], [hidden] { display:none !important; }
+.card { background:var(--card); border-radius:14px; padding:16px; margin:12px 0; }
+h1 { font-size:1.35rem; margin:8px 0 4px; }
+h2 { font-size:1.05rem; margin:0 0 10px; }
+button, input, select { font:inherit; padding:12px 14px; border-radius:10px; border:0; min-height:44px; }
+input { width:100%; background:#0d141c; color:#eee; }
+button { background:var(--teal); color:var(--ink); font-weight:650; cursor:pointer; }
+button.off { background:var(--off); color:#1a0000; }
+button.ghost { background:#2a3848; color:#eee; }
+small, .muted { color:var(--muted); }
+.row { display:flex; gap:8px; align-items:center; justify-content:space-between; margin:8px 0; flex-wrap:wrap; }
+.row > span { flex:1; min-width:0; }
+#login input { margin:10px 0; }
+#login button { width:100%; }
+.err { color:#fca5a5; margin:8px 0 0; min-height:1.2em; }
+</style>
+</head>
+<body>
+<main>
+  <!--BANNER-->
+  <h1>Messenger bot</h1>
+  <div class="card" id="login">
+    <h2>Sign in</h2>
+    <p class="muted" id="login-hint">Enter the admin token to open the control panel. It stays on this phone until you sign out.</p>
+    <input id="tok" type="password" autocomplete="current-password" autocapitalize="off" spellcheck="false" placeholder="Admin token">
+    <button type="button" onclick="save()">Connect</button>
+    <div class="err" id="err"></div>
+  </div>
+  <div id="app" hidden>
+    <div class="card">
+      <div class="row"><b>Bot</b><button id="tg" type="button" onclick="toggle()"></button></div>
+      <small id="open"></small>
+    </div>
+    <div class="card">
+      <h2>Schedule</h2>
+      <div class="row"><label><input type="checkbox" id="sch"> only reply during hours</label></div>
+      <div class="row"><span>From <input id="st" type="time"> to <input id="en" type="time"></span></div>
+      <div class="row"><input id="days" placeholder="mon,tue,wed..."></div>
+      <div class="row"><input id="tz" placeholder="Africa/Lagos"></div>
+      <div class="row"><input id="away" placeholder="Away message"></div>
+      <div class="row"><label><input type="checkbox" id="at"> pause a chat when I reply by hand</label></div>
+      <button type="button" onclick="saveSettings()">Save settings</button>
+    </div>
+    <div class="card">
+      <h2>Chats</h2>
+      <div id="threads"></div>
+    </div>
+    <p><button type="button" class="ghost" onclick="logout()">Sign out</button></p>
+  </div>
+</main>
+<script>
+const DEMO = /*DEMO*/ false /*ENDDEMO*/;
+const $ = id => document.getElementById(id);
+let T = localStorage.getItem("tok") || "";
+if (DEMO) $("login-hint").textContent = "Demo mode: sample chats only, nothing is sent to Messenger. Use the ADMIN_TOKEN from your host's Environment tab.";
+async function api(p, o={}) {
+  const r = await fetch(p, {...o, headers:{Authorization:"Bearer "+T, "Content-Type":"application/json"}});
+  if (!r.ok) throw new Error(r.status);
+  return r.json();
+}
+function save() {
+  T = $("tok").value.trim();
+  localStorage.setItem("tok", T);
+  $("err").textContent = "";
+  load();
+}
+function logout() {
+  T = "";
+  localStorage.removeItem("tok");
+  $("app").hidden = true;
+  $("login").hidden = false;
+  $("tok").value = "";
+}
+async function load() {
+  if (!T) { $("login").hidden = false; $("app").hidden = true; return; }
+  try {
+    const s = await api("/api/state");
+    $("login").hidden = true; $("app").hidden = false;
+    const c = s.settings;
+    $("tg").textContent = c.bot_enabled == "1" ? "ON: tap to pause bot" : "OFF: tap to resume";
+    $("tg").className = c.bot_enabled == "1" ? "" : "off";
+    $("open").textContent = s.open_now ? "Inside your reply hours" : "Outside your reply hours";
+    $("sch").checked = c.schedule_enabled == "1";
+    $("st").value = c.start; $("en").value = c.end;
+    $("days").value = c.days; $("tz").value = c.tz;
+    $("away").value = c.away_message; $("at").checked = c.auto_takeover == "1";
+    $("threads").innerHTML = s.threads.map(t =>
+      `<div class="row"><span>${esc(t.psid.slice(-8))}: <small>${esc(t.last_text)}</small></span>
+       <button type="button" class="${t.paused?"off":""}" data-psid="${esc(t.psid)}" data-pause="${!t.paused}">${t.paused?"Resume bot":"Take over"}</button></div>`
+    ).join("") || "<small>No chats yet</small>";
+    $("threads").onclick = ev => { const b = ev.target.closest("button[data-psid]"); if (b) pause(b.dataset.psid, b.dataset.pause === "true"); };
+  } catch (e) {
+    $("login").hidden = false; $("app").hidden = true;
+    $("err").textContent = e.message == "401" ? "That token was not accepted. Check ADMIN_TOKEN and try again." : "Could not reach the server. If this is a free host, wait about 50 seconds and try again.";
+  }
+}
+function esc(s) { return String(s||"").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c])); }
+async function toggle() {
+  const s = await api("/api/state");
+  await api("/api/toggle", {method:"POST", body:JSON.stringify({enabled: s.settings.bot_enabled != "1"})});
+  load();
+}
+async function pause(id, p) {
+  await api("/api/thread/"+id+"/pause", {method:"POST", body:JSON.stringify({paused:p})});
+  load();
+}
+async function saveSettings() {
+  await api("/api/settings", {method:"POST", body:JSON.stringify({
+    schedule_enabled:$("sch").checked, start:$("st").value, end:$("en").value,
+    days:$("days").value.split(",").map(x=>x.trim()), tz:$("tz").value,
+    away_message:$("away").value, auto_takeover:$("at").checked
+  })});
+  load();
+}
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/admin/sw.js");
+if (T) load();
+setInterval(() => T && load(), 20000);
+</script>
+</body>
+</html>
