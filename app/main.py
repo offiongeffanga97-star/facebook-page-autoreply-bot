@@ -14,6 +14,7 @@ from . import messenger as mg
 from . import whatsapp as wa_mod
 from .brain import Brain
 from .config import Settings, load_settings
+from .version import APP_VERSION
 from .memory import Memory
 
 settings: Settings = load_settings()
@@ -51,9 +52,13 @@ def root():
 
 @app.get("/health")
 def health():
+    import os
+    commit = (os.getenv("RENDER_GIT_COMMIT") or "").strip()
     return {"ok": True, "demo": settings.demo_mode,
             "whatsapp_configured": settings.whatsapp_configured,
-            "llm_configured": not settings.use_mock_llm}      # true = real replies; no secrets are ever exposed
+            "llm_configured": not settings.use_mock_llm,      # true = real replies; no secrets are ever exposed
+            "version": APP_VERSION,
+            "commit": commit[:7] if commit else APP_VERSION}
 
 
 @app.get("/webhook")

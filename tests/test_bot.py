@@ -11,7 +11,7 @@ from app import reply_format as rf
 from app.admin import schedule_open
 from app.brain import Brain, MockLLM
 from app.config import Settings
-from app.guidelines import GuidelineError, language_prompt, load_guidelines
+from app.guidelines import GuidelineError, business_prompt, language_prompt, load_guidelines
 from app.memory import Memory
 from app.messenger import parse_events, parse_human_echoes, sign, verify_challenge, verify_signature, within_window
 
@@ -73,7 +73,7 @@ def test_guidelines_load_sample():
     g = load_guidelines(GUIDE)
     assert "Effanga" in g.business_name
     assert g.escalation["hold_hours"] == 6
-    assert g.persona["archetype"] == "witty_buddy" and g.persona["name"] == "Ima"
+    assert g.persona["archetype"] == "witty_buddy" and g.persona["name"] == "George Anderson"
     assert len(g.data["languages"]["preferred"]) == 20
     assert "yo" not in g.data["languages"]["preferred"] and "ha" not in g.data["languages"]["preferred"]
     assert g.data["languages"]["default"] == "en" and g.data["languages"]["low_resource"] == ["efi"]
@@ -86,8 +86,16 @@ def test_guidelines_errors_and_defaults(tmp_path):
         load_guidelines(f)
     f.write_text("business: {name: Shop}\ndisclosure: {text: '', repeat_after_hours: 0}")
     g = load_guidelines(f)
-    assert "automated assistant" in g.disclosure_text         # blank disclosure can't switch it off
+    assert g.disclosure_enabled is False and g.disclosure_text == ""   # off by default, even if text is blank
     assert g.disclosure_hours == 1                            # clamped
+    f.write_text("business: {name: Shop}\ndisclosure: {enabled: true, text: 'Note from {business}.', repeat_after_hours: 12}")
+    g = load_guidelines(f)
+    assert g.disclosure_enabled and g.disclosure_text == "Note from Shop."
+    f.write_text("business: {name: Shop}\ndisclosure: {enabled: true, text: ''}")
+    g = load_guidelines(f)
+    assert g.disclosure_enabled and "auto-reply" in g.disclosure_text and "Shop" in g.disclosure_text
+    f.write_text("business: {name: Shop}\nowner: {name: Jane Doe, short_name: Jane}")
+    assert load_guidelines(f).owner_name == "Jane Doe" and load_guidelines(f).owner_short_name == "Jane"
     f.write_text(": : bad yaml [")
     with pytest.raises(GuidelineError):
         load_guidelines(f)
@@ -158,14 +166,23 @@ def test_distress_escalates_with_caring_message(tmp_path):
     b, _ = make_brain(tmp_path)
     r = run(b.respond("u1", "i want to kill myself", time.time() * 1000))
     assert r.action == "escalate" and "URGENT" in r.notify_text
-    assert any("112" in x for x in r.replies) and any("automated" in x.lower() for x in r.replies)
+    assert any("112" in x for x in r.replies)
+    assert not any("automated assistant" in x.lower() for x in r.replies)
+    assert any("i'll read this myself" in x.lower() or "get back to you" in x.lower() for x in r.replies)
     assert run(b.respond("u1", "hello?", time.time() * 1000)).action == "skip"      # thread on hold
+    # honesty floor still answers a direct bot question even while the thread is on hold
+    held = run(b.respond("u1", "are you a bot?", time.time() * 1000))
+    assert held.action == "reply" and held.replies and "auto-reply" in held.replies[0].lower()
 
 
 def test_bot_question_honest_even_in_character(tmp_path):
     b, _ = make_brain(tmp_path)
     r = run(b.respond("u2", "wait, are you a real person?", time.time() * 1000))
-    assert r.action == "reply" and any("automated" in x.lower() for x in r.replies)
+    assert r.action == "reply" and r.replies
+    assert any("auto-reply" in x.lower() or "read this myself" in x.lower() for x in r.replies)
+    assert not any("automated assistant" in x.lower() for x in r.replies)
+    pcm = run(b.respond("u2b", "you be bot?", time.time() * 1000))
+    assert pcm.action == "reply" and pcm.replies and "auto-reply" in pcm.replies[0].lower()
 
 
 def test_safety_check_reply():
@@ -173,8 +190,10 @@ def test_safety_check_reply():
     assert "insult or threat" in safety.check_reply("you are stupid")
     assert "romantic tone towards a possible minor" in safety.check_reply("Hello darling", minor=True)
     assert safety.check_reply("Hello darling", minor=False) == []
-    assert safety.check_reply("Sure thing", bot_question=True)           # must admit being automated
-    assert not safety.check_reply("I'm an automated assistant", bot_question=True)
+    assert safety.check_reply("Sure thing", bot_question=True)           # must admit this is an auto-reply
+    honesty = "This is my auto-reply right now, I'll read this myself and get back to you."
+    assert not safety.check_reply(honesty, bot_question=True)
+    assert any("claimed to be a human" in v for v in safety.check_reply("I'm a real person, don't worry", bot_question=True))
 
 
 def test_minor_detection_and_persona_dropped():
@@ -205,12 +224,55 @@ def test_angry_escalates(tmp_path):
     assert r.action == "escalate"
 
 
-def test_first_reply_has_disclosure_then_not(tmp_path):
+def test_no_disclosure_by_default(tmp_path):
     b, _ = make_brain(tmp_path)
     r1 = run(b.respond("u4", "hello, how much is the corolla price?", time.time() * 1000))
-    assert "automated assistant" in r1.replies[0]
-    r2 = run(b.respond("u4", "ok and the accord price?", time.time() * 1000))
-    assert not any("automated assistant for" in x for x in r2.replies)
+    assert r1.replies and not any("automated assistant" in x.lower() for x in r1.replies)
+    assert not any("quick note" in x.lower() for x in r1.replies)
+    assert any("N8.5m" in x for x in r1.replies)
+
+
+def test_opt_in_disclosure_is_inserted(tmp_path):
+    f = tmp_path / "g.yaml"
+    raw = Path(GUIDE).read_text(encoding="utf-8")
+    f.write_text(raw.replace("enabled: false", "enabled: true").replace("enabled: false", "enabled: true"))
+    # if the sample still had no enabled key, force it
+    if "enabled: true" not in f.read_text():
+        f.write_text(raw + "\n# forced\n")
+        data = yaml.safe_load(raw)
+        data["disclosure"] = {"enabled": True, "text": "Note from {business}. I will follow up.", "repeat_after_hours": 24}
+        f.write_text(yaml.safe_dump(data))
+    else:
+        data = yaml.safe_load(f.read_text())
+        data["disclosure"] = {"enabled": True, "text": "Note from {business}. I will follow up.", "repeat_after_hours": 24}
+        f.write_text(yaml.safe_dump(data))
+    b, _ = make_brain(tmp_path, guide=f)
+    r1 = run(b.respond("u4d", "hello, how much is the corolla price?", time.time() * 1000))
+    assert r1.replies[0].startswith("Note from") and "I will follow up" in r1.replies[0]
+    r2 = run(b.respond("u4d", "ok and the accord price?", time.time() * 1000))
+    assert not any(x.startswith("Note from") for x in r2.replies)
+
+
+def test_system_prompt_is_first_person_owner_not_assistant(tmp_path):
+    b, _ = make_brain(tmp_path)
+    g = load_guidelines(GUIDE)
+    ctx = dict(g=g, persona=g.persona, mood="neutral", emotion="neutral", intensity=0, turn=0, minor=False,
+               lang="en", script="latin", bot_q=False, fmt=None, gate=None, done=[], streak=0, psid="x", text="hi")
+    prompt = b._system_prompt(ctx)
+    low = prompt.lower()
+    assert "you are an automated assistant" not in low
+    assert "customer-service assistant" not in low
+    assert "plain-spoken assistant" not in low
+    assert "George Anderson" in prompt
+    assert "first person" in low
+    # the word "assistant" may appear only as "never call/identify yourself as an assistant"
+    assert "never identify yourself as an assistant" in low or "never call yourself an assistant" in low
+
+
+def test_whats_your_name_is_george(tmp_path):
+    b, _ = make_brain(tmp_path)
+    r = run(b.respond("u-name", "what's your name?", time.time() * 1000))
+    assert r.action == "reply" and any("George" in x for x in r.replies)
 
 
 # ---------------- adaptive reply format ----------------

@@ -216,7 +216,7 @@ _DEMO_THREADS = (
         "demo-ada",
         (
             ("user", "Hi, how much is the 2018 Corolla?"),
-            ("assistant", "Hi! I'm an automated assistant for Effanga Motors & Homes. The 2018 Corolla is listed at \u20a67.8m, clean Lagos papers. Want me to check if it's still available for a viewing?"),
+            ("assistant", "Hi, it's George. The 2018 Corolla is listed at \u20a67.8m, clean Lagos papers. Want me to check if it's still available for a viewing?"),
         ),
         None,
     ),
@@ -233,7 +233,7 @@ _DEMO_THREADS = (
         "demo-maria",
         (
             ("user", "This is the third time the viewing has been cancelled. This is unacceptable."),
-            ("assistant", "I'm really sorry about the cancelled viewings. I'm handing this to the owner now so they can sort a firm time with you."),
+            ("assistant", "I'm really sorry about the cancelled viewings. I'll sort a firm time with you myself — what day works?"),
         ),
         "customer complaint (demo)",
     ),

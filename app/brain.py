@@ -77,13 +77,19 @@ class MockLLM:
                                "do_not_answer_reason": "", "seems_minor": False, "language": "en", "confidence": 0.9})
         if task == "generate":
             core = "Sure, happy to help with that."
+            name = meta.get("owner_name") or "George Anderson"
             if meta.get("bot_question"):
-                core = "I'm an automated assistant for the business, not a real person, but I can help."
+                lang = meta.get("language") or "en"
+                if re.search(r"\b(you be|na bot|na machine|dey reply|dey talk)\b", text, re.I):
+                    lang = "pcm"
+                core = safety.honesty_reply(lang)
+            elif safety.asks_name(text):
+                core = safety.name_reply(name)
             elif re.search(r"price|how much", text, re.I):
                 core = "The Toyota Corolla 2016 in the sample list is N8.5m, and I can share the other options too."
             elif re.search(r"love|cute|beautiful|handsome", text, re.I):
                 core = "Thank you, that's kind. Now, how can I help with a car or a flat?"
-            reply = f"[{meta.get('persona', 'bot')}/{meta.get('mood', '-')}] {core}"
+            reply = core   # first person, no labels or prefixes
             if meta.get("format"):
                 cands = meta.get("candidates") or []
                 step = cands[0] if (meta.get("allowed") and cands) else None
@@ -176,8 +182,14 @@ class Brain:
         g = get_guidelines(self.s.guidelines_path)
         mem = self.mem
         mem.add_message(psid, "user", text, ts_ms / 1000 if ts_ms else now)
-        if mem.escalated_until(psid, now):
+        bot_q = safety.asks_if_bot(text)
+        if mem.escalated_until(psid, now) and not bot_q:
             return Result("skip", reason="thread is on hold (escalated or human takeover)")
+        if mem.escalated_until(psid, now) and bot_q:
+            lang = "pcm" if re.search(r"\b(you be|na bot|na machine|dey reply|dey talk)\b", text, re.I) else "en"
+            reply = safety.honesty_reply(lang)
+            self.mem.add_message(psid, "assistant", reply, now)
+            return Result("reply", [reply], "honesty while thread is on hold")
         state = mem.get_state(psid)
         mem.set_state(psid, last_user_ts=ts_ms or now * 1000)
         minor = bool(state["minor_flag"]) or safety.looks_like_minor(text)
@@ -203,14 +215,14 @@ class Brain:
             return self._escalate(g, psid, text, "classifier: distressed", state, now, safety.DISTRESS_HOLDING, cls)
         esc = g.escalation
         thresh = (esc.get("emotions") or {}).get(emo)
-        if thresh is not None and inten >= float(thresh):
+        if (not bot_q) and thresh is not None and inten >= float(thresh):
             return self._escalate(g, psid, text, f"emotion {emo} {inten:g} >= {thresh}", state, now, None, cls)
-        bot_q = safety.asks_if_bot(text)
-        # "are you a real person?" is answered honestly by the bot first; it is not an escalation by itself
-        if cls["intent"] in (esc.get("intents") or []) and not (bot_q and cls["intent"] == "human_request"):
-            return self._escalate(g, psid, text, f"intent {cls['intent']}", state, now, None, cls)
-        if cls["confidence"] < float(esc.get("min_confidence", 0.45)):
-            return self._escalate(g, psid, text, f"low confidence {cls['confidence']:.2f}", state, now, None, cls)
+        # A sincere "are you a bot / AI / real person?" is always answered honestly; it is never an escalation by itself
+        if not bot_q:
+            if cls["intent"] in (esc.get("intents") or []):
+                return self._escalate(g, psid, text, f"intent {cls['intent']}", state, now, None, cls)
+            if cls["confidence"] < float(esc.get("min_confidence", 0.45)):
+                return self._escalate(g, psid, text, f"low confidence {cls['confidence']:.2f}", state, now, None, cls)
 
         if not bot_q and (not cls["on_topic"] or cls["do_not_answer"]):
             why = cls["do_not_answer_reason"] or "off-topic"
@@ -238,6 +250,11 @@ class Brain:
             if not ok:
                 reply = None
         mem.set_state(psid, mood=mood, mood_held=held, turns=state["turns"] + 1, last_emotion=emo)
+        if (not reply) and bot_q:
+            lang = cls.get("language") or "en"
+            if re.search(r"\b(you be|na bot|na machine|dey reply|dey talk)\b", text, re.I):
+                lang = "pcm"
+            reply, on_fmt, adv = safety.honesty_reply(lang), False, None
         if reply is None:
             return self._finish(g, psid, state, now, [g.fallback_reply], cls, "draft rejected -> fallback", None)
         if fmt:
@@ -277,8 +294,13 @@ class Brain:
     def _system_prompt(self, ctx: dict) -> str:
         g, fmt = ctx["g"], ctx["fmt"]
         parts = [
-            "You reply on Messenger on behalf of a business Facebook Page. PRIORITY ORDER: 1) SAFETY RULES, "
-            "2) business facts and owner guidelines, 3) character and owner voice, 4) conversation guide.\n",
+            f"You are {g.owner_name} (people can call you {g.owner_short_name}), texting as yourself for "
+            f"{g.business_name} — in first person, the way a real person would text (I, we). "
+            "Never identify yourself as an assistant, AI, bot or automated system. Never add labels or prefixes. "
+            "Never refer to 'the owner' or 'a real person who can step in' in the third person; you are that person, "
+            "even when this message is an auto-reply. "
+            "PRIORITY ORDER: 1) SAFETY RULES, 2) business facts and guidelines, 3) character and voice, "
+            "4) conversation guide.\n",
             "SAFETY RULES (always override everything else):\n" + "\n".join(f"- {r}" for r in g.safety_rules) + "\n",
             business_prompt(g),
             language_prompt(g, ctx.get("lang", ""), ctx.get("script", "")),
@@ -287,8 +309,10 @@ class Brain:
             voice_prompt(load_voice(), ctx["minor"]),
         ]
         if ctx["bot_q"]:
-            parts.append("The customer is asking whether you are a bot/human. Answer honestly in your reply that you "
-                         "are an automated assistant, then offer to help (or bring in the owner).")
+            parts.append("The customer is asking whether they are talking to a bot, an AI or a real person. "
+                         "Do not deny it and do not claim you are there in person. Answer briefly in first person, "
+                         "e.g. \"This is my auto-reply right now, I'll read this myself and get back to you\" "
+                         "(vary naturally, in their language), then carry on helping.")
         if fmt:
             parts.append(rf.format_prompt(fmt, ctx["done"], ctx["gate"], ctx["streak"]))
             parts.append('Return ONLY JSON: {"reply": str, "on_format": bool, "advanced_step_id": str|null}')
@@ -308,6 +332,7 @@ class Brain:
             msgs += self.mem.history(ctx["psid"], self.s.history_turns)
             meta = {"user_text": ctx["text"], "persona": ctx["persona"]["name"], "mood": ctx["mood"],
                     "bot_question": ctx["bot_q"], "format": bool(fmt),
+                    "owner_name": ctx["g"].owner_name, "language": ctx.get("lang") or "en",
                     "allowed": bool(c_gate and c_gate.allowed),
                     "candidates": [s.id for s in fmt.candidates(ctx["done"])] if fmt else []}
             try:
@@ -384,6 +409,8 @@ class Brain:
 
     # ------------------------------------------------------------ outputs
     def _disclosure_needed(self, g: Guidelines, state: dict, now: float) -> bool:
+        if not g.disclosure_enabled or not g.disclosure_text:
+            return False
         d = state.get("disclosed_ts")
         return d is None or (now - d) > g.disclosure_hours * 3600
 

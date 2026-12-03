@@ -28,14 +28,15 @@ DEFAULTS: dict = {
         "emotions": {"angry": 7, "frustrated": 8},
         "intents": ["human_request", "complaint"],
         "min_confidence": 0.45,
-        "holding_message": "Thanks for your message. I've passed this to the owner, who will reply personally as soon as possible.",
+        "holding_message": "Thanks for your message — I'll come back to this myself as soon as I can.",
     },
     "faqs": [],
-    "disclosure": {"text": "", "repeat_after_hours": 24},
-    "fallback_reply": "Sorry, I can't help with that here, but the owner will be happy to. Please leave your question and a contact number.",
+    "disclosure": {"enabled": False, "text": "", "repeat_after_hours": 24},
+    "fallback_reply": "Sorry, I can't help with that here. Please leave your question and a contact number and I'll get back to you.",
     "languages": {"default": "en", "preferred": ["en"], "unlisted_policy": "reply_in_detected", "low_resource": []},
     "reply_format": {},
     "persona": {},
+    "owner": {"name": "George Anderson", "short_name": "George"},
     "safety": {"extra_rules": [], "extra_escalation_keywords": []},
 }
 
@@ -82,11 +83,20 @@ class Guidelines:
         return list(self.data["safety"].get("extra_escalation_keywords") or [])
 
     @property
+    def disclosure_enabled(self) -> bool:
+        v = (self.data.get("disclosure") or {}).get("enabled", False)
+        if isinstance(v, str):
+            return v.strip().lower() in ("1", "true", "yes", "on")
+        return bool(v)
+
+    @property
     def disclosure_text(self) -> str:
+        """Empty when disclosure is off (the default). When enabled, a blank text falls back to a short first-person note."""
+        if not self.disclosure_enabled:
+            return ""
         t = (self.data["disclosure"].get("text") or "").strip()
-        if not t:  # the disclosure can't be switched off by leaving it blank
-            t = ("Quick note: I'm an automated assistant for {business}. A real person can step in whenever "
-                 "needed.")
+        if not t:
+            t = ("Quick note: this is an auto-reply for {business}. I'll read this myself and get back to you if needed.")
         return t.replace("{business}", self.business_name)
 
     @property
@@ -95,7 +105,17 @@ class Guidelines:
             h = float(self.data["disclosure"].get("repeat_after_hours", 24))
         except (TypeError, ValueError):
             h = 24
-        return min(max(h, 1), 168)  # clamp: never "never"
+        return min(max(h, 1), 168)
+
+    @property
+    def owner_name(self) -> str:
+        n = ((self.data.get("owner") or {}).get("name") or (self.persona or {}).get("name") or "George Anderson")
+        return str(n).strip() or "George Anderson"
+
+    @property
+    def owner_short_name(self) -> str:
+        s = str(((self.data.get("owner") or {}).get("short_name") or "")).strip()
+        return s or (self.owner_name.split()[0] if self.owner_name.split() else "George")
 
     @property
     def scope_phrase(self) -> str:
@@ -157,12 +177,20 @@ def load_guidelines(path: str | Path, presets_dir: Path = PRESETS_DIR) -> Guidel
     data = _merge(DEFAULTS, raw)
     if not str(data["business"].get("name", "")).strip():
         raise GuidelineError("business.name is required")
-    for key in ("topics", "escalation", "tone", "disclosure", "safety", "business"):
+    for key in ("topics", "escalation", "tone", "disclosure", "safety", "business", "owner"):
         if not isinstance(data[key], dict):
             raise GuidelineError(f"'{key}' must be a mapping")
     if not isinstance(data["faqs"], list):
         raise GuidelineError("'faqs' must be a list")
     persona = persona_mod.resolve_persona(data.get("persona") or {}, presets_dir)
+    owner = data.setdefault("owner", {})
+    name = (str(owner.get("name") or "").strip()
+            or str(persona.get("name") or "").strip()
+            or "George Anderson")
+    owner["name"] = name
+    if not str(owner.get("short_name") or "").strip():
+        owner["short_name"] = name.split()[0] if name.split() else "George"
+    persona["name"] = name
     return Guidelines(data=data, persona=persona, path=str(path))
 
 
@@ -205,11 +233,12 @@ Do:
 Don't:
 {_bullets(t['donts'])}
 
-ALLOWED TOPICS (you are a customer-service assistant for this business, NOT a general-purpose assistant):
+ALLOWED TOPICS (you answer only about this business, not general knowledge, news, homework or other companies):
 {_bullets(tp['allowed'])}
 FORBIDDEN TOPICS (politely decline; never discuss):
 {_bullets(tp['forbidden'])}
-DO-NOT-ANSWER CASES (do not answer; use the fallback reply or hand over):
+DO-NOT-ANSWER CASES (do not answer; use the fallback reply or say you'll come back to it yourself):
 {_bullets(tp['do_not_answer'])}
 
-If you do not know something from the facts above, say you will check with the owner. Do not guess."""
+If you do not know something from the facts above, say you will check and get back to them. Do not guess.
+Voice: speak in first person as {g.owner_name} (casually {g.owner_short_name}) for this business — I / we, the way a real person would text. Never call yourself an assistant, AI, bot or automated system. Never add labels or prefixes. Never refer to "the owner" or "a real person who can step in" in the third person."""

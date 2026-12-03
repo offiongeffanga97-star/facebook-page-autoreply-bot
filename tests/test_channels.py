@@ -110,7 +110,8 @@ def test_wa_message_goes_through_brain_and_sends(env):
     assert r.status_code == 200
     assert reads == ["wamid.d1"]
     assert all(to == "2348011112222" for to, _ in sent)
-    assert "automated assistant" in sent[0][1] and "N8.5m" in sent[-1][1]      # disclosure first, then the answer
+    assert "N8.5m" in sent[-1][1]
+    assert not any("automated assistant" in msg.lower() for _, msg in sent)
     hist = m.mem.history("wa:2348011112222")
     assert hist[0]["role"] == "user" and hist[-1]["role"] == "assistant"
     threads = {t["psid"]: t for t in m.mem.list_threads()}
@@ -204,7 +205,8 @@ def test_test_chat_mock_persona_and_reset(env):
     c, *_ = env
     r = c.post("/api/test/message", json={"text": "How much is the Corolla?", "persona": "funny"}, headers=AUTH).json()
     assert r["mock"] is True and "MOCK" in r["label"] and r["action"] == "reply"
-    assert any("[" in x for x in r["replies"])         # mock path tags persona/mood in the text
+    assert r["replies"] and not any(x.startswith("[") for x in r["replies"])   # no persona/mood labels
+    assert not any("automated assistant" in x.lower() for x in r["replies"])
     flirty = c.post("/api/test/message", json={"text": "you are cute", "persona": "romantic"}, headers=AUTH).json()
     assert flirty["persona"] == "romantic" and flirty["replies"]
     assert [t["channel"] for t in c.get("/api/state", headers=AUTH).json()["threads"] if t["psid"] == "test:web"] == ["test"]
@@ -237,3 +239,34 @@ def test_old_db_gets_channel_column(tmp_path):
     mem.add_message("wa:1", "user", "new", 2)
     ch = {t["psid"]: t["channel"] for t in mem.list_threads()}
     assert ch == {"PSID1": "messenger", "wa:1": "whatsapp"}
+
+
+def test_test_chat_bot_question_always_replies(env):
+    """A sincere bot/AI/real-person question must never come back empty, including Pidgin and common variants."""
+    c, *_ = env
+    c.post("/api/test/reset", headers=AUTH)
+    questions = [
+        "are you a bot?",
+        "is this a robot",
+        "am I talking to a human",
+        "are you a real person?",
+        "is this AI?",
+        "you be bot?",
+        "na bot you be?",
+    ]
+    for q in questions:
+        r = c.post("/api/test/message", json={"text": q, "persona": "default"}, headers=AUTH)
+        assert r.status_code == 200, q
+        body = r.json()
+        assert body["replies"] and all(x.strip() for x in body["replies"]), (q, body)
+        blob = " ".join(body["replies"]).lower()
+        assert "auto-reply" in blob or "read this myself" in blob or "read am myself" in blob, (q, body)
+        assert "automated assistant" not in blob
+        c.post("/api/test/reset", headers=AUTH)
+
+
+def test_test_chat_name_is_george(env):
+    c, *_ = env
+    c.post("/api/test/reset", headers=AUTH)
+    r = c.post("/api/test/message", json={"text": "what's your name?", "persona": "warm"}, headers=AUTH).json()
+    assert r["replies"] and any("George" in x for x in r["replies"])

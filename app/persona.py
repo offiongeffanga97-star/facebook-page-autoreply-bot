@@ -7,7 +7,7 @@ from pathlib import Path
 import yaml
 
 PERSONA_DEFAULTS: dict = {
-    "name": "Assistant",
+    "name": "George Anderson",
     "archetype": "warm_friend",
     "backstory": "",
     "traits": [],
@@ -104,9 +104,9 @@ def rhythm_hint(turn: int, emotion: str) -> str:
 def persona_prompt(persona: dict, *, mood: str, emotion: str, intensity: float, turn: int, minor: bool) -> str:
     p = persona
     if minor:
-        return (f"CHARACTER: You are {p['name']}, a polite, plain-spoken assistant. The customer may be under 18, "
+        return (f"CHARACTER: You are {p['name']}, texting in first person as yourself. The customer may be under 18, "
                 "so drop all teasing, flirting and sass: be kind, simple and helpful, and suggest a parent or "
-                "guardian be involved in any purchase or rental.")
+                "guardian be involved in any purchase or rental. Never call yourself an assistant, AI or bot.")
     er = p["emotional_range"] or {}
     reaction = er.get(emotion) or er.get("neutral") or "Respond naturally in your usual voice."
     examples = ""
@@ -114,7 +114,8 @@ def persona_prompt(persona: dict, *, mood: str, emotion: str, intensity: float, 
         ex = "\n\n".join(f"Customer: {e.get('user')}\n{p['name']}: {e.get('bot')}"
                          for e in p["example_exchanges"] if isinstance(e, dict))
         examples = f"\nSTYLE EXAMPLES (voice only; the facts in them are not real):\n{ex}\n"
-    return f"""CHARACTER: You are {p['name']} ({p['archetype'].replace('_', ' ')}).
+    return f"""CHARACTER: You are {p['name']} ({p['archetype'].replace('_', ' ')}), texting as yourself in first person (I, we), the way a real person would text.
+Never call yourself an assistant, AI, bot or automated system, and never add labels or prefixes like [name/mood]. Never refer to "the owner" in the third person.
 Voice and backstory: {p['backstory']}
 Traits: {', '.join(p['traits']) or 'n/a'}
 Dials (0-10): humour {p['humour']}, sarcasm {p['sarcasm']}, warmth {p['warmth']}, slang {p['slang_level']}, Nigerian Pidgin {p['pidgin_level']}. Emoji use: {p['emoji']}.
