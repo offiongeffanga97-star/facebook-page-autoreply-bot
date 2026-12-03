@@ -20,6 +20,15 @@ CREATE TABLE IF NOT EXISTS thread_state(
 """
 
 
+def channel_of(psid: str) -> str:
+    """Thread ids are namespaced per channel: 'wa:<number>' = WhatsApp, 'test:<x>' = dashboard test chat."""
+    if psid.startswith("wa:"):
+        return "whatsapp"
+    if psid.startswith("test:"):
+        return "test"
+    return "messenger"
+
+
 class Memory:
     def __init__(self, path: str | Path = ":memory:"):
         if str(path) != ":memory:":
@@ -29,6 +38,10 @@ class Memory:
         self._lock = threading.Lock()
         with self._lock:
             self._db.executescript(SCHEMA)
+            try:   # channel tag (messenger | whatsapp | test); old rows default to messenger
+                self._db.execute("ALTER TABLE messages ADD COLUMN channel TEXT DEFAULT 'messenger'")
+            except sqlite3.OperationalError:
+                pass
             for col in ("format_done TEXT DEFAULT ''", "off_format_streak INTEGER DEFAULT 0"):  # upgrade old DBs
                 try:
                     self._db.execute(f"ALTER TABLE thread_state ADD COLUMN {col}")
@@ -53,9 +66,9 @@ class Memory:
         return False
 
     # --- conversation -------------------------------------------------------
-    def add_message(self, psid: str, role: str, text: str, ts: float | None = None) -> None:
-        self._run("INSERT INTO messages(psid, role, text, ts) VALUES(?,?,?,?)",
-                  (psid, role, text, ts or time.time()))
+    def add_message(self, psid: str, role: str, text: str, ts: float | None = None, channel: str | None = None) -> None:
+        self._run("INSERT INTO messages(psid, role, text, ts, channel) VALUES(?,?,?,?,?)",
+                  (psid, role, text, ts or time.time(), channel or channel_of(psid)))
 
     def history(self, psid: str, limit: int = 12) -> list[dict]:
         with self._lock:
@@ -63,6 +76,12 @@ class Memory:
                 "SELECT role, text FROM messages WHERE psid=? ORDER BY id DESC LIMIT ?",
                 (psid, limit)).fetchall()
         return [{"role": r["role"], "content": r["text"]} for r in reversed(rows)]
+
+    def reset_thread(self, psid: str) -> None:
+        """Forget a thread completely (used by the dashboard test chat Reset button)."""
+        for table in ("messages", "thread_state", "escalations"):
+            self._run(f"DELETE FROM {table} WHERE psid=?", (psid,))
+        self._run("DELETE FROM kv WHERE k=?", (f"away:{psid}",))
 
     # --- escalation ---------------------------------------------------------
     def escalate(self, psid: str, hours: float, reason: str, now: float | None = None) -> None:
@@ -128,10 +147,11 @@ class Memory:
         now = now or time.time()
         with self._lock:
             rows = self._db.execute(
-                "SELECT m.psid, m.text, m.role, m.ts, e.until_ts, e.reason FROM messages m "
+                "SELECT m.psid, m.text, m.role, m.ts, m.channel, e.until_ts, e.reason FROM messages m "
                 "JOIN (SELECT psid, MAX(id) mid FROM messages GROUP BY psid) l ON m.id = l.mid "
                 "LEFT JOIN escalations e ON e.psid = m.psid ORDER BY m.id DESC LIMIT ?", (limit,)).fetchall()
         return [{"psid": r["psid"], "last_text": r["text"][:160], "last_role": r["role"], "last_ts": r["ts"],
+                 "channel": r["channel"] or channel_of(r["psid"]),
                  "paused": bool(r["until_ts"] and r["until_ts"] > now),
                  "paused_until": r["until_ts"] if r["until_ts"] and r["until_ts"] > now else None,
                  "reason": r["reason"] if r["until_ts"] and r["until_ts"] > now else None} for r in rows]

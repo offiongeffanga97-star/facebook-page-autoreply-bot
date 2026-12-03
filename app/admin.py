@@ -67,12 +67,23 @@ class ToggleIn(BaseModel):
     enabled: bool
 
 
+TEST_THREAD = "test:web"
+# dashboard persona picker -> presets/*.yaml ("default" = whatever guidelines.yaml sets)
+TEST_PERSONAS = {"romantic": "flirty_friend", "angry": "tough_coach", "funny": "witty_buddy", "warm": "warm_friend",
+                 "default": None}
+
+
+class TestIn(BaseModel):
+    text: str
+    persona: str | None = None
+
+
 class PauseIn(BaseModel):
     paused: bool
     hours: float | None = None
 
 
-def build_router(settings: Settings, mem: Memory) -> APIRouter:
+def build_router(settings: Settings, mem: Memory, brain=None) -> APIRouter:
     r = APIRouter()
 
     def auth(authorization: str | None = Header(default=None)) -> None:
@@ -100,6 +111,34 @@ def build_router(settings: Settings, mem: Memory) -> APIRouter:
         else:
             mem.clear_escalation(psid)
         return {"psid": psid, "paused": body.paused}
+
+    @r.post("/api/test/message", dependencies=[Depends(auth)])
+    async def test_message(body: TestIn):
+        """Dashboard test chat: same brain, thread 'test:web'. Ignores the bot on/off switch and schedule on purpose."""
+        text = body.text.strip()[:2000]
+        if not text:
+            raise HTTPException(422, "text is empty")
+        persona = (body.persona or "default").lower()
+        if persona not in TEST_PERSONAS:
+            raise HTTPException(422, f"persona must be one of {', '.join(TEST_PERSONAS)}")
+        if brain is None:
+            raise HTTPException(503, "brain not available")
+        res = await brain.respond(TEST_THREAD, text, persona_preset=TEST_PERSONAS[persona])
+        mock = settings.use_mock_llm
+        replies = list(res.replies)
+        if res.action == "skip":
+            replies = ["(The bot is holding this chat for the owner after an escalation. Tap Reset to start over.)"]
+        elif res.action == "escalate":
+            replies.append("(Test note: in a real chat the owner would now be alerted and the bot would pause. "
+                           "Tap Reset to keep testing.)")
+        return {"replies": replies, "action": res.action, "reason": res.reason, "persona": persona, "mock": mock,
+                "emotion": (res.classification or {}).get("emotion"),
+                "label": "MOCK reply (no real LLM configured)" if mock else "live LLM"}
+
+    @r.post("/api/test/reset", dependencies=[Depends(auth)])
+    def test_reset():
+        mem.reset_thread(TEST_THREAD)
+        return {"reset": True}
 
     @r.get("/api/settings", dependencies=[Depends(auth)])
     def read_settings():

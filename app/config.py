@@ -47,10 +47,25 @@ class Settings:
     admin_token: str = ""
     admin_cors_origin: str = ""
     demo_mode: bool = False
+    wa_access_token: str = ""
+    wa_phone_number_id: str = ""
+    wa_verify_token_: str = ""
 
     @property
     def use_mock_llm(self) -> bool:
         return self.demo_mode or self.llm_mock or not self.llm_api_key
+
+    @property
+    def wa_verify_token(self) -> str:
+        return self.wa_verify_token_ or self.verify_token
+
+    @property
+    def whatsapp_configured(self) -> bool:
+        return bool(self.wa_access_token and self.wa_phone_number_id)
+
+    @property
+    def wa_send_enabled(self) -> bool:
+        return self.whatsapp_configured and not self.dry_run and not self.demo_mode
 
     @property
     def send_enabled(self) -> bool:
@@ -85,4 +100,7 @@ def load_settings() -> Settings:
         admin_token=g("ADMIN_TOKEN", ""),
         admin_cors_origin=g("ADMIN_CORS_ORIGIN", "").rstrip("/"),
         demo_mode=_bool("DEMO_MODE"),
+        wa_access_token=g("WA_ACCESS_TOKEN", ""),
+        wa_phone_number_id=g("WA_PHONE_NUMBER_ID", ""),
+        wa_verify_token_=g("WA_VERIFY_TOKEN", ""),
     )

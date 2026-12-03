@@ -20,7 +20,7 @@ from . import reply_format as rf
 from . import safety
 from .lang import refine_language, script_of
 from .config import ROOT, Settings
-from .guidelines import Guidelines, business_prompt, get_guidelines, language_prompt
+from .guidelines import PRESETS_DIR, Guidelines, business_prompt, get_guidelines, language_prompt
 from .memory import Memory
 
 log = logging.getLogger("bot.brain")
@@ -169,7 +169,9 @@ class Brain:
                            LLM(settings.llm_base_url, settings.llm_api_key, settings.llm_model))
 
     # ------------------------------------------------------------------ main
-    async def respond(self, psid: str, text: str, ts_ms: float | None = None, now: float | None = None) -> Result:
+    async def respond(self, psid: str, text: str, ts_ms: float | None = None, now: float | None = None,
+                      persona_preset: str | None = None) -> Result:
+        """persona_preset (a presets/*.yaml name) overrides the guidelines persona; used only by the dashboard test chat."""
         now = now or time.time()
         g = get_guidelines(self.s.guidelines_path)
         mem = self.mem
@@ -216,7 +218,7 @@ class Brain:
             return self._finish(g, psid, state, now, [g.fallback_reply], cls, f"declined: {why}", None)
 
         # 4. persona mood + format gate
-        persona = g.persona
+        persona = persona_mod.resolve_persona({"preset": persona_preset}, PRESETS_DIR) if persona_preset else g.persona
         mood, held = persona_mod.next_mood(persona, state, emo, inten, minor)
         fmt = rf.load_format(g.data.get("reply_format") or {}, ROOT)
         done = mem.format_done(psid)

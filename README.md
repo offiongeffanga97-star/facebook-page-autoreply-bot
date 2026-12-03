@@ -94,8 +94,25 @@ Your format is a **guide delivered progressively**, not a script. Each reply fir
 Disabled until `ADMIN_TOKEN` is set. `/admin` is a small installable PWA (manifest + service worker) that uses the API with your token (stored in the browser):
 `GET /api/state` · `POST /api/toggle {"enabled":bool}` · `POST /api/thread/{psid}/pause {"paused":bool,"hours":n}` · `GET|POST /api/settings` (schedule: hours, days, timezone default Africa/Lagos, away message; auto-takeover). All need `Authorization: Bearer ADMIN_TOKEN`. Set `ADMIN_CORS_ORIGIN` to allow one browser/mobile-wrapper origin. When you reply by hand in Page Inbox (needs the `message_echoes` field), auto-takeover pauses that thread. Use HTTPS in production; the token is the only protection.
 
+## WhatsApp (Cloud API) and the dashboard test chat
+The same brain (emotion, persona, owner voice, adaptive format, guidelines/safety/escalation, 20 languages, memory) also answers on **WhatsApp** through Meta's official Cloud API. Messenger behaviour is unchanged. The bot switch, schedule/away message and per-chat takeover apply to WhatsApp too. Threads are tagged `messenger` / `whatsapp` / `test` in the Chats list (WhatsApp thread ids look like `wa:<number>`).
+
+**Env vars** (all optional until you use WhatsApp): `WA_ACCESS_TOKEN`, `WA_PHONE_NUMBER_ID`, `WA_VERIFY_TOKEN` (falls back to `VERIFY_TOKEN`). `APP_SECRET` is shared with Messenger and signs both webhooks. Real LLM replies need `LLM_API_KEY` set, `DEMO_MODE=false` and `LLM_MOCK` not `1`; `LLM_BASE_URL` / `LLM_MODEL` default to OpenAI / `gpt-4o-mini` and only need setting for another provider or model. Real WhatsApp sends need `WA_ACCESS_TOKEN` + `WA_PHONE_NUMBER_ID`, `DEMO_MODE=false` and `DRY_RUN` off. `GET /health` reports `whatsapp_configured` and `llm_configured` (booleans only, never secrets).
+
+**Test-number setup (Meta, checked Dec 2026):**
+1. developers.facebook.com > your app (a Business-type app is fine). Left menu **Use cases > Add use cases > "Connect with customers through WhatsApp"** (or create a new app and pick that use case). Pick or create a business portfolio.
+2. Use cases > Connect on WhatsApp > **Customize > API Setup** (first time: **Start using the API**, then connect or create a Messaging / WhatsApp Business account). Meta creates a free **test number** (US +1 555...). The **Phone number ID** is shown under the test number in the *From* box (it is not the phone number itself). Put it in `WA_PHONE_NUMBER_ID`.
+3. Click **Generate access token** and put it in `WA_ACCESS_TOKEN`. This temporary token expires after about 24 hours, so you must regenerate it daily. For lasting use, create a **System User** token in Business Settings > System users (assign your app and WhatsApp account with Full control; permissions `whatsapp_business_messaging`, `whatsapp_business_management`, `business_management`).
+4. In the *To* box choose **Manage phone number list**, add your own WhatsApp number with country code, and enter the code WhatsApp sends you. The test number can message **up to 5 verified recipients** only (others fail with error 131030).
+5. **Use cases > Customize > Configuration > Webhooks**: Callback URL `https://<your-host>/whatsapp/webhook`, Verify token = your `WA_VERIFY_TOKEN` (or `VERIFY_TOKEN`), **Verify and save**, then subscribe to the **messages** field.
+6. Send the sample `hello_world` template to yourself from API Setup (a business-initiated first message must be a template), then **reply from your phone**: that opens the 24-hour customer service window and the bot answers every message you send. Customers who message first can always be answered inside 24 hours; after 24 hours of silence only approved templates can be sent (the bot does not send templates).
+
+The bot ignores delivery/read statuses, replies politely to images/audio/stickers ("please type it out"), de-duplicates Meta retries and returns 200 immediately.
+
+**Test chat** (`/admin` > Test chat): type as a customer, pick a persona (default, romantic, angry, funny, warm), tap Reset to start over. API: `POST /api/test/message {"text":"...","persona":"funny"}` and `POST /api/test/reset` (Bearer `ADMIN_TOKEN`). With no real LLM configured the replies are canned and labelled **MOCK**.
+
 ## Run the tests
 `pytest -q` (offline; uses a mock LLM). `python simulate.py --mock` chats with the brain locally.
 
 ## Limits
-Text only (attachments are ignored); one Page; the self-check is an LLM judging an LLM, so keep guidelines specific and review logs; emotion/language detection can be wrong on short or mixed messages; "sounds human" never means claiming to be human; the owner PSID alert only works within 24h of your last message to the Page; SQLite suits one small instance.
+Text only (attachments are ignored on Messenger; WhatsApp media gets a polite "please type it" reply); one Page and one WhatsApp number; the WhatsApp test number reaches only 5 verified recipients; the self-check is an LLM judging an LLM, so keep guidelines specific and review logs; emotion/language detection can be wrong on short or mixed messages; "sounds human" never means claiming to be human; the owner PSID alert only works within 24h of your last message to the Page; SQLite suits one small instance.

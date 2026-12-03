@@ -35,6 +35,14 @@ small, .muted { color:var(--muted); }
 #login input { margin:10px 0; }
 #login button { width:100%; }
 .err { color:#fca5a5; margin:8px 0 0; min-height:1.2em; }
+.tag { display:inline-block; font-size:.7rem; font-weight:700; padding:2px 8px; border-radius:99px; margin-right:6px;
+  background:#27394b; color:var(--teal); text-transform:uppercase; letter-spacing:.04em; vertical-align:middle; }
+.tag.whatsapp { background:#14532d; color:#86efac; } .tag.test { background:#4a3b10; color:#fcd34d; }
+#chatlog { max-height:340px; overflow-y:auto; display:flex; flex-direction:column; gap:8px; margin-bottom:10px; }
+.msg { padding:10px 12px; border-radius:12px; max-width:88%; white-space:pre-wrap; word-wrap:break-word; }
+.msg.me { align-self:flex-end; background:var(--teal); color:var(--ink); }
+.msg.bot { align-self:flex-start; background:#0d141c; }
+.msg.note { align-self:center; background:none; color:var(--muted); font-size:.85rem; text-align:center; }
 </style>
 </head>
 <body>
@@ -62,6 +70,18 @@ small, .muted { color:var(--muted); }
       <div class="row"><input id="away" placeholder="Away message"></div>
       <div class="row"><label><input type="checkbox" id="at"> pause a chat when I reply by hand</label></div>
       <button type="button" onclick="saveSettings()">Save settings</button>
+    </div>
+    <div class="card">
+      <h2>Test chat</h2>
+      <small class="muted" id="testlabel">Talk to the bot right here. Uses the same brain as Messenger and WhatsApp.</small>
+      <div class="row" style="margin:10px 0"><select id="tpersona">
+        <option value="default">Persona: default (from guidelines)</option><option value="romantic">Romantic (flirty, PG)</option>
+        <option value="angry">Angry / tough</option><option value="funny">Funny / witty</option><option value="warm">Warm</option>
+      </select></div>
+      <div id="chatlog"></div>
+      <div class="row"><input id="ttext" placeholder="Type a message as a customer" enterkeyhint="send"></div>
+      <div class="row"><button type="button" id="tsend" onclick="sendTest()">Send</button>
+        <button type="button" class="ghost" onclick="resetTest()">Reset chat</button></div>
     </div>
     <div class="card">
       <h2>Chats</h2>
@@ -107,7 +127,7 @@ async function load() {
     $("days").value = c.days; $("tz").value = c.tz;
     $("away").value = c.away_message; $("at").checked = c.auto_takeover == "1";
     $("threads").innerHTML = s.threads.map(t =>
-      `<div class="row"><span>${esc(t.psid.slice(-8))}: <small>${esc(t.last_text)}</small></span>
+      `<div class="row"><span><span class="tag ${esc(t.channel)}">${esc(t.channel||"messenger")}</span>${esc(t.psid.slice(-8))}: <small>${esc(t.last_text)}</small></span>
        <button type="button" class="${t.paused?"off":""}" data-psid="${esc(t.psid)}" data-pause="${!t.paused}">${t.paused?"Resume bot":"Take over"}</button></div>`
     ).join("") || "<small>No chats yet</small>";
     $("threads").onclick = ev => { const b = ev.target.closest("button[data-psid]"); if (b) pause(b.dataset.psid, b.dataset.pause === "true"); };
@@ -134,6 +154,23 @@ async function saveSettings() {
   })});
   load();
 }
+function bubble(cls, text) {
+  const d = document.createElement("div"); d.className = "msg " + cls; d.textContent = text;
+  $("chatlog").appendChild(d); $("chatlog").scrollTop = 1e9;
+}
+async function sendTest() {
+  const text = $("ttext").value.trim(); if (!text) return;
+  $("ttext").value = ""; bubble("me", text); $("tsend").disabled = true;
+  try {
+    const r = await api("/api/test/message", {method:"POST", body:JSON.stringify({text, persona:$("tpersona").value})});
+    $("testlabel").textContent = r.mock ? "MOCK replies: no real LLM key is active, so these are canned. Set LLM_API_KEY and DEMO_MODE=false on the host." : "Live LLM replies.";
+    r.replies.forEach(x => bubble("bot", (r.mock ? "[MOCK] " : "") + x));
+    if (r.emotion) bubble("note", "read as: " + r.emotion + " · " + r.action);
+  } catch (e) { bubble("note", e.message == "401" ? "Token not accepted. Sign out and in again." : "Error " + e.message + " (a free host may be waking up; retry in 50s)"); }
+  $("tsend").disabled = false; $("ttext").focus();
+}
+async function resetTest() { await api("/api/test/reset", {method:"POST", body:"{}"}); $("chatlog").innerHTML = ""; load(); }
+$("ttext").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); sendTest(); } });
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/admin/sw.js");
 if (T) load();
 setInterval(() => T && load(), 20000);

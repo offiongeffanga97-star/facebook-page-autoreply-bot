@@ -18,6 +18,12 @@ services:
         sync: false
       - key: PAGE_ACCESS_TOKEN
         sync: false
+      - key: WA_ACCESS_TOKEN
+        sync: false
+      - key: WA_PHONE_NUMBER_ID
+        sync: false
+      - key: WA_VERIFY_TOKEN
+        sync: false
       - key: LLM_API_KEY
         sync: false
       - key: SMTP_PASSWORD
