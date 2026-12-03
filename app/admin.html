@@ -113,7 +113,7 @@ async function load() {
     $("threads").onclick = ev => { const b = ev.target.closest("button[data-psid]"); if (b) pause(b.dataset.psid, b.dataset.pause === "true"); };
   } catch (e) {
     $("login").hidden = false; $("app").hidden = true;
-    $("err").textContent = e.message == "401" ? "That token was not accepted. Check ADMIN_TOKEN and try again." : "Could not reach the server. If this is a free host, wait about 50 seconds and try again.";
+    $("err").textContent = e.message == "401" ? "That token was not accepted. Check ADMIN_TOKEN and try again." : e.message == "503" ? "The server is up, but ADMIN_TOKEN is not set yet. Add it in your host's Environment settings, save and deploy, then try again." : "Could not reach the server. If this is a free host, wait about 50 seconds and try again.";
   }
 }
 function esc(s) { return String(s||"").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c])); }
